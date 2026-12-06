@@ -1,1 +1,69 @@
 # hubitat-eyzee-gpo
+
+Hubitat drivers for the **EyZEE Zigbee double GPO** (Australian double power point with
+power monitoring and RGB backlight, sold by Smart Homes Matter).
+
+The same Tuya module is also sold as the MakeGood MG-GPO02Z and the Sparkelec SGPO2TZ.
+
+| Zigbee model | Manufacturer        |
+|--------------|---------------------|
+| `TS0601`     | `_TZE284_lq0ffndf`  |
+| `TS0601`     | `_TZE200_lq0ffndf`  |
+
+## Drivers
+
+| File | Driver name | Purpose |
+|------|-------------|---------|
+| `drivers/eyzee-zigbee-2-gang-gpo.groovy` | EyZEE Zigbee 2 Gang GPO | Parent: Zigbee device, power monitoring, settings |
+| `drivers/eyzee-child-gpo.groovy` | EyZEE Child GPO | One child per outlet (switch) |
+
+## Features
+
+- Each outlet as its own child switch, plus a parent switch that follows Left, Right, Either or Both
+- `leftSwitch`, `rightSwitch`, `healthStatus` and `lastCheckin` attributes
+- Power (W), voltage (V), current (A) and energy (kWh) for the whole GPO, with change thresholds and `resetEnergy`
+- Power-on behaviour per outlet (off, on, previous), child lock, backlight on/off
+- Backlight colours: on and off colour and brightness, the same for both outlets or per outlet
+- Health check that only marks the GPO offline after unanswered pings, confirmed by a final ping
+- "Swap outlets" setting if Left and Right are the wrong way round
+
+## Install
+
+1. Drivers Code → New Driver → Import, paste this URL, Import, Save:
+   `https://raw.githubusercontent.com/mrfy8/hubitat-eyzee-gpo/main/drivers/eyzee-child-gpo.groovy`
+2. Drivers Code → New Driver → Import, paste this URL, Import, Save:
+   `https://raw.githubusercontent.com/mrfy8/hubitat-eyzee-gpo/main/drivers/eyzee-zigbee-2-gang-gpo.groovy`
+3. On the GPO's device page set Type to **EyZEE Zigbee 2 Gang GPO**, Save Device, then click **Configure**.
+
+Install the child driver first: the parent creates its outlets with it.
+
+## Tuya data points
+
+All control and readings use the Tuya cluster (`0xEF00`).
+
+| DP | Type | Meaning |
+|----|------|---------|
+| 1, 2 | bool | Outlet 1, 2 on/off |
+| 16 | bool | Backlight on/off |
+| 20 | value | Energy since the last report (Wh) - the driver keeps the running total |
+| 21 | value | Current (mA) |
+| 22 | value | Power (W × 10) |
+| 23 | value | Voltage (V × 10) |
+| 29, 30 | enum | Power-on behaviour outlet 1, 2 (0 off, 1 on, 2 previous) |
+| 101 | bool | Child lock |
+| 107 | raw | Backlight colours (21 bytes, below) |
+| 3, 7, 8, 15, 24, 31, 136, 165 | - | Reported but not used |
+
+DP 107 layout: byte 0 is the mode (0 same for both outlets, 1 per outlet), then 10 bytes per outlet
+(outlet 1 first): on brightness (1 byte, 0-100), on hue (2 bytes, 0-359), on saturation (2 bytes, 0-1000),
+off brightness, off hue, off saturation.
+
+Data point map from the [Zigbee2MQTT MakeGood converter](https://github.com/Koenkk/zigbee-herdsman-converters/blob/master/src/devices/makegood.ts),
+checked against this device's own reports.
+
+## Versions
+
+| Driver | Version | Date | Notes |
+|--------|---------|------|-------|
+| EyZEE Zigbee 2 Gang GPO | 1.0 | 2026-12-06 | Initial |
+| EyZEE Child GPO | 1.0 | 2026-12-06 | Initial, copied from Nue Child GPO v2.0 |
