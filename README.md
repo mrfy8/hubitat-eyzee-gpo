@@ -84,3 +84,4 @@ checked against this device's own reports.
 | EyZEE Child GPO | 1.0 | 2026-12-06 | Initial, copied from Nue Child GPO v2.0 |
 | EyZEE Zigbee 2 Gang GPO | 1.1 | 2026-12-06 | Backlight colours moved to the outlets; setBacklightColour; MCU version request before data query |
 | EyZEE Child GPO | 1.1 | 2026-12-06 | Backlight colour preferences and setBacklightColour command; ledOn / ledOff |
+| EyZEE Zigbee 2 Gang GPO | 1.2 | 2026-12-07 | Outlets found by number (-1 / -2) whatever their network ID prefix; Configure only creates missing outlets |

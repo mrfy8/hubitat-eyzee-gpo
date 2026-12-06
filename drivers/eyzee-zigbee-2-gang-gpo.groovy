@@ -40,6 +40,10 @@
  *                    - Reported colours pushed to each outlet's ledOn / ledOff attributes
  *                    - Configure and Refresh send the Tuya MCU version request before the
  *                      data query, to get the GPO to send all its current readings
+ *  2026-12-07  v1.2  - Outlets found by their number (-1 / -2) whatever the prefix of their
+ *                      network ID, so children created under an older Zigbee address (or an
+ *                      existing parent moved to a new GPO) still get their switch state
+ *                    - Configure only creates an outlet child if none exists for that outlet
  *
  *  After installing/updating: click Configure once.
  */
@@ -309,7 +313,7 @@ private void handleDp(Integer dp, Integer type, List<String> value) {
             if (value.size() == 21) {
                 [1, 2].each { Integer outletDp ->
                     Integer o = (outletDp == 1) ? 1 : 11
-                    def cd = getChildDevice(childDni(sideForDp(outletDp)))
+                    def cd = findChild(sideForDp(outletDp))
                     if (cd) cd.parse([
                         [name: "ledOn", value: "${colourName(word(value, o + 1), word(value, o + 3))} ${hexToInt(value[o])}%"],
                         [name: "ledOff", value: "${colourName(word(value, o + 6), word(value, o + 8))} ${hexToInt(value[o + 5])}%"]
@@ -333,7 +337,7 @@ private void applyOutletState(Integer dp, String v) {
     sendEvent(name: (side == 1 ? "leftSwitch" : "rightSwitch"), value: v, descriptionText: "${name} outlet is ${v}")
     if (prev != v) logInfo "${name} outlet is ${v}"
 
-    def cd = getChildDevice(childDni(side))
+    def cd = findChild(side)
     if (cd) cd.parse([[name: "switch", value: v, descriptionText: "${cd.displayName} is ${v}"]])
 
     recomputeParentSwitch()
@@ -404,7 +408,7 @@ void setBacklightColour(String outlet, String when, String colour, level) {
     }
     Map overrides = [:]
     sides.each { Integer side ->
-        def cd = getChildDevice(childDni(side))
+        def cd = findChild(side)
         Map led = cd?.storeBacklight(when, colour, level)
         if (led) overrides[side] = led
     }
@@ -502,7 +506,7 @@ private void sendLed(Map overrides) {
         Integer side = sideForDp(outletDp)
         Map s = (overrides[side] ?: overrides[side as String]) as Map
         if (s == null) {
-            try { s = getChildDevice(childDni(side))?.backlightSettings() } catch (Exception ignored) { }
+            try { s = findChild(side)?.backlightSettings() } catch (Exception ignored) { }
         }
         hex += ledBlock(outletDp, s ?: [:])
     }
@@ -707,8 +711,8 @@ private void setHealth(String v) {
 
 private void createChildDevices() {
     [1, 2].each { Integer side ->
-        String cdni = childDni(side)
-        if (!getChildDevice(cdni)) {
+        if (!findChild(side)) {
+            String cdni = childDni(side)
             String label = (side == 1) ? "Left GPO" : "Right GPO"
             addChildDevice("mr_fy_hubitat", "EyZEE Child GPO", cdni, [label: label, isComponent: true])
             logInfo "Created child ${label}"
@@ -722,6 +726,15 @@ private void pushToChildren(Map evt) {
 
 private String childDni(Integer side) {
     return "${device.deviceNetworkId}-${side}".toString()
+}
+
+// Find an outlet's child by its number (the part after the last "-"), whatever prefix its
+// network ID has - children keep their ID when the GPO gets a new Zigbee address or when an
+// existing parent device is moved to a new GPO.
+private findChild(Integer side) {
+    return getChildDevices().find { cd ->
+        try { return (cd.deviceNetworkId.tokenize("-").last() as Integer) == side } catch (Exception ignored) { return false }
+    }
 }
 
 private Integer sideFromChild(cd) {
