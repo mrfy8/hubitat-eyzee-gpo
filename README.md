@@ -39,6 +39,19 @@ The same Tuya module is also sold as the MakeGood MG-GPO02Z and the Sparkelec SG
 
 Install the child driver first: the parent creates its outlets with it.
 
+## Notes from testing (v1.1, 2026-12-06)
+
+- **Outlets:** DP 1 is the left/top outlet, DP 2 the right/bottom - "Swap outlets" is not needed.
+- **USB-C port:** always powered (no on/off), and its draw is **included** in the GPO's power, current
+  and energy readings. There is no separate USB-C reading - it can only be seen when both outlets are off.
+- **Power, current, voltage:** reported about every 30 seconds while the draw is changing, and only on
+  change once it is steady (no report for minutes at a constant load). Treat the last reading as current.
+  Checked with a phone charger: 20.1 W at 0.127 A, 234.4 V.
+- **Energy:** DP 20 reports the Wh used since its last report, roughly every 10 minutes; the driver keeps
+  the running total in kWh. Checked: 4 Wh reported after about 12 minutes at 16-19 W.
+- **Settings read-back:** the GPO does not send its settings when asked (data query). Power-on behaviour,
+  child lock, backlight and colours appear once they change or are set from Hubitat.
+
 ## Tuya data points
 
 All control and readings use the Tuya cluster (`0xEF00`).
