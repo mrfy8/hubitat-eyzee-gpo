@@ -15,7 +15,7 @@ The same Tuya module is also sold as the MakeGood MG-GPO02Z and the Sparkelec SG
 | File | Driver name | Purpose |
 |------|-------------|---------|
 | `drivers/eyzee-zigbee-2-gang-gpo.groovy` | EyZEE Zigbee 2 Gang GPO | Parent: Zigbee device, power monitoring, settings |
-| `drivers/eyzee-child-gpo.groovy` | EyZEE Child GPO | One child per outlet (switch) |
+| `drivers/eyzee-child-gpo.groovy` | EyZEE Child GPO | One child per outlet: switch and backlight colours |
 
 ## Features
 
@@ -23,7 +23,9 @@ The same Tuya module is also sold as the MakeGood MG-GPO02Z and the Sparkelec SG
 - `leftSwitch`, `rightSwitch`, `healthStatus` and `lastCheckin` attributes
 - Power (W), voltage (V), current (A) and energy (kWh) for the whole GPO, with change thresholds and `resetEnergy`
 - Power-on behaviour per outlet (off, on, previous), child lock, backlight on/off
-- Backlight colours: on and off colour and brightness, the same for both outlets or per outlet
+- Backlight colours per outlet, set on each outlet's device: colour and brightness when on and when off,
+  as preferences or with the `setBacklightColour` command (also on the parent for Left, Right or Both)
+- `ledOn` / `ledOff` on each outlet show the colours the GPO reports
 - Health check that only marks the GPO offline after unanswered pings, confirmed by a final ping
 - "Swap outlets" setting if Left and Right are the wrong way round
 
@@ -67,3 +69,5 @@ checked against this device's own reports.
 |--------|---------|------|-------|
 | EyZEE Zigbee 2 Gang GPO | 1.0 | 2026-12-06 | Initial |
 | EyZEE Child GPO | 1.0 | 2026-12-06 | Initial, copied from Nue Child GPO v2.0 |
+| EyZEE Zigbee 2 Gang GPO | 1.1 | 2026-12-06 | Backlight colours moved to the outlets; setBacklightColour; MCU version request before data query |
+| EyZEE Child GPO | 1.1 | 2026-12-06 | Backlight colour preferences and setBacklightColour command; ledOn / ledOff |

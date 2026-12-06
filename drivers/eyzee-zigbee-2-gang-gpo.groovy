@@ -32,6 +32,14 @@
  *                      ping reads Basic cluster application version
  *                    - Replies to Tuya time-sync requests
  *                    - "Swap outlets" setting in case DP 1 turns out to be the right outlet
+ *  2026-12-06  v1.1  - Backlight colours moved to the outlets (EyZEE Child GPO v1.1): each
+ *                      child holds its own on / off colour and brightness; the parent builds
+ *                      the GPO's colour packet from both. Old parent colour settings removed.
+ *                    - setBacklightColour command (Left / Right / Both, On / Off, colour,
+ *                      brightness) for rules
+ *                    - Reported colours pushed to each outlet's ledOn / ledOff attributes
+ *                    - Configure and Refresh send the Tuya MCU version request before the
+ *                      data query, to get the GPO to send all its current readings
  *
  *  After installing/updating: click Configure once.
  */
@@ -52,9 +60,9 @@ import groovy.transform.Field
     "pink"  : [hue: 320, sat: 1000],
     "white" : [hue: 0,   sat: 0]
 ]
-@Field static final List LED_OPTIONS = [
-    ["red": "Red"], ["orange": "Orange"], ["yellow": "Yellow"], ["green": "Green"], ["cyan": "Cyan"],
-    ["blue": "Blue"], ["purple": "Purple"], ["pink": "Pink"], ["white": "White"]
+@Field static final List OLD_LED_SETTINGS = [
+    "ledManage", "ledMode", "ledLeftOnColour", "ledLeftOnLevel", "ledLeftOffColour", "ledLeftOffLevel",
+    "ledRightOnColour", "ledRightOnLevel", "ledRightOffColour", "ledRightOffLevel"
 ]
 @Field static final List POWER_ON_OPTIONS = [
     ["keep": "Leave as set on the device"], ["off": "Off"], ["on": "On"], ["previous": "Previous state"]
@@ -88,6 +96,12 @@ metadata {
         command "childOff", [[name: "Outlet number*", type: "NUMBER", description: "1 = Left, 2 = Right"]]
         command "ping"
         command "resetEnergy"
+        command "setBacklightColour", [
+            [name: "Outlet*", type: "ENUM", constraints: ["Left", "Right", "Both"]],
+            [name: "When*", type: "ENUM", constraints: ["On", "Off"], description: "Colour shown when the outlet is on or off"],
+            [name: "Colour*", type: "ENUM", constraints: ["Red", "Orange", "Yellow", "Green", "Cyan", "Blue", "Purple", "Pink", "White"]],
+            [name: "Brightness*", type: "NUMBER", description: "0-100"]
+        ]
 
         fingerprint profileId: "0104", endpointId: "01", inClusters: "0004,0005,EF00,0000,ED00", outClusters: "0019,000A",
                     model: "TS0601", manufacturer: "_TZE284_lq0ffndf", controllerType: "ZGB"
@@ -109,23 +123,6 @@ metadata {
               options: [["keep": "Leave as set on the device"], ["unlocked": "Unlocked"], ["locked": "Locked"]], defaultValue: "keep"
         input name: "backlightSetting", type: "enum", title: "Backlight",
               options: [["keep": "Leave as set on the device"], ["on": "On"], ["off": "Off"]], defaultValue: "keep"
-
-        input name: "ledManage", type: "bool", title: "Set backlight colours from Hubitat", defaultValue: false
-        if (settings?.ledManage) {
-            input name: "ledMode", type: "enum", title: "Backlight colours",
-                  options: [["single": "Same for both outlets (uses Left settings)"], ["multi": "Separate per outlet"]],
-                  defaultValue: "single"
-            input name: "ledLeftOnColour", type: "enum", title: "Left: colour when on", options: LED_OPTIONS, defaultValue: "red"
-            input name: "ledLeftOnLevel", type: "number", title: "Left: brightness when on (0-100)", range: "0..100", defaultValue: 100
-            input name: "ledLeftOffColour", type: "enum", title: "Left: colour when off", options: LED_OPTIONS, defaultValue: "blue"
-            input name: "ledLeftOffLevel", type: "number", title: "Left: brightness when off (0-100)", range: "0..100", defaultValue: 10
-            if (settings?.ledMode == "multi") {
-                input name: "ledRightOnColour", type: "enum", title: "Right: colour when on", options: LED_OPTIONS, defaultValue: "red"
-                input name: "ledRightOnLevel", type: "number", title: "Right: brightness when on (0-100)", range: "0..100", defaultValue: 100
-                input name: "ledRightOffColour", type: "enum", title: "Right: colour when off", options: LED_OPTIONS, defaultValue: "blue"
-                input name: "ledRightOffLevel", type: "number", title: "Right: brightness when off (0-100)", range: "0..100", defaultValue: 10
-            }
-        }
 
         input name: "powerDelta", type: "decimal", title: "Report power when it changes by at least (W)", defaultValue: 1.0
         input name: "voltageDelta", type: "decimal", title: "Report voltage when it changes by at least (V)", defaultValue: 1.0
@@ -157,6 +154,7 @@ void updated() {
         log.warn "${device.displayName}: debug logging enabled for 30 minutes"
         runIn(1800, "logsOff")
     }
+    removeOldSettings()
     // Re-map outlet states in case "Swap outlets" changed
     [1, 2].each { Integer dp -> if (state["dp" + dp]) applyOutletState(dp, state["dp" + dp] as String) }
     scheduleHealthCheck()
@@ -172,6 +170,7 @@ void configure() {
     state.pingPending = false
     state.remove("confirmFrom")
     state.remove("ledSent")
+    removeOldSettings()
 
     createChildDevices()
 
@@ -306,8 +305,17 @@ private void handleDp(Integer dp, Integer type, List<String> value) {
             sendIfChanged("childLock", v ? "locked" : "unlocked", "Child lock is ${v ? 'on' : 'off'}")
             break
         case 107:
-            String hex = value.join("")
-            state.ledReported = hex
+            state.ledReported = value.join("")
+            if (value.size() == 21) {
+                [1, 2].each { Integer outletDp ->
+                    Integer o = (outletDp == 1) ? 1 : 11
+                    def cd = getChildDevice(childDni(sideForDp(outletDp)))
+                    if (cd) cd.parse([
+                        [name: "ledOn", value: "${colourName(word(value, o + 1), word(value, o + 3))} ${hexToInt(value[o])}%"],
+                        [name: "ledOff", value: "${colourName(word(value, o + 6), word(value, o + 8))} ${hexToInt(value[o + 5])}%"]
+                    ])
+                }
+            }
             sendIfChanged("ledColours", describeLed(value), "Backlight colours: ${describeLed(value)}")
             break
         default:
@@ -388,6 +396,27 @@ void refresh() {
     sendZigbee(tuyaQuery())
 }
 
+void setBacklightColour(String outlet, String when, String colour, level) {
+    List<Integer> sides = (outlet == "Both") ? [1, 2] : (outlet == "Right" ? [2] : (outlet == "Left" ? [1] : []))
+    if (!sides) {
+        log.error "${device.displayName}: invalid outlet '${outlet}' (use Left, Right or Both)"
+        return
+    }
+    Map overrides = [:]
+    sides.each { Integer side ->
+        def cd = getChildDevice(childDni(side))
+        Map led = cd?.storeBacklight(when, colour, level)
+        if (led) overrides[side] = led
+    }
+    if (overrides) sendLed(overrides)
+}
+
+// Called by a child when its colour settings or its setBacklightColour command change
+void componentLedChanged(cd, Map led) {
+    Integer side = sideFromChild(cd)
+    if (side && led) sendLed([(side): led])
+}
+
 void ping() {
     logDebug "Ping"
     sendZigbee(zigbee.readAttribute(0x0000, 0x0001, [:], 0))
@@ -453,45 +482,54 @@ private List settingsCmds() {
         cmds += tuyaDp(16, 0x01, bl == "on" ? "01" : "00")
         cmds << "delay 300"
     }
-
-    if (settings.ledManage) {
-        String led = ledHex()
-        if (led != state.ledSent || led != state.ledReported) {
-            state.ledSent = led
-            cmds += tuyaDp(107, 0x00, led)
-            cmds << "delay 300"
-            logInfo "Setting backlight colours"
-        }
-    }
     return cmds
 }
 
 // ---------------------------------------------------------------------------
 // Backlight colours (DP 107)
-//   byte 0: mode (0 single, 1 per outlet)
+//   byte 0: mode (0 same for both outlets, 1 per outlet) - always sent as 1
 //   then per outlet (outlet 1 first, 10 bytes each):
 //     on brightness (1), on hue (2, 0-359), on saturation (2, 0-1000),
 //     off brightness (1), off hue (2), off saturation (2)
+//   Colours come from each outlet's child; "Leave as set on the device" keeps
+//   the colour the GPO last reported (or red on / blue off if none reported yet).
 // ---------------------------------------------------------------------------
 
-private String ledHex() {
-    Boolean multi = settings.ledMode == "multi"
-    Map left = ledSide("Left")
-    Map right = multi ? ledSide("Right") : left
-    // outlet 1 block first (DP order), so honour "Swap outlets"
-    List<Map> blocks = settings.swapOutlets ? [right, left] : [left, right]
-    String hex = hex2(multi ? 1 : 0)
-    blocks.each { Map b ->
-        hex += hex2(b.onLevel) + hex4(b.onHue) + hex4(b.onSat) + hex2(b.offLevel) + hex4(b.offHue) + hex4(b.offSat)
+// overrides: side -> backlight settings map from a child that has just changed
+private void sendLed(Map overrides) {
+    String hex = "01"
+    [1, 2].each { Integer outletDp ->
+        Integer side = sideForDp(outletDp)
+        Map s = (overrides[side] ?: overrides[side as String]) as Map
+        if (s == null) {
+            try { s = getChildDevice(childDni(side))?.backlightSettings() } catch (Exception ignored) { }
+        }
+        hex += ledBlock(outletDp, s ?: [:])
     }
-    return hex
+    logInfo "Setting backlight colours"
+    logDebug "DP 107 = ${hex}"
+    sendZigbee(tuyaDp(107, 0x00, hex))
 }
 
-private Map ledSide(String side) {
-    Map on = LED_PRESETS[settings."led${side}OnColour" ?: "red"] ?: LED_PRESETS.red
-    Map off = LED_PRESETS[settings."led${side}OffColour" ?: "blue"] ?: LED_PRESETS.blue
-    return [onLevel : clamp(settings."led${side}OnLevel", 100, 0, 100), onHue: on.hue, onSat: on.sat,
-            offLevel: clamp(settings."led${side}OffLevel", 10, 0, 100), offHue: off.hue, offSat: off.sat]
+private String ledBlock(Integer outletDp, Map s) {
+    // Current block as reported by the GPO, else defaults
+    Integer onLevel = 100, onHue = 0, onSat = 1000, offLevel = 10, offHue = 240, offSat = 1000
+    String rep = state.ledReported
+    if (rep && rep.length() == 42) {
+        List<String> b = (0..<21).collect { Integer i -> rep.substring(i * 2, i * 2 + 2) }
+        Integer o = (outletDp == 1) ? 1 : 11
+        onLevel = hexToInt(b[o]); onHue = word(b, o + 1); onSat = word(b, o + 3)
+        offLevel = hexToInt(b[o + 5]); offHue = word(b, o + 6); offSat = word(b, o + 8)
+    }
+    if (s.onColour && s.onColour != "keep" && LED_PRESETS[s.onColour]) {
+        onHue = LED_PRESETS[s.onColour].hue; onSat = LED_PRESETS[s.onColour].sat
+        onLevel = clamp(s.onLevel, 100, 0, 100)
+    }
+    if (s.offColour && s.offColour != "keep" && LED_PRESETS[s.offColour]) {
+        offHue = LED_PRESETS[s.offColour].hue; offSat = LED_PRESETS[s.offColour].sat
+        offLevel = clamp(s.offLevel, 10, 0, 100)
+    }
+    return hex2(onLevel) + hex4(onHue) + hex4(onSat) + hex2(offLevel) + hex4(offHue) + hex4(offSat)
 }
 
 private String describeLed(List<String> b) {
@@ -528,8 +566,20 @@ private List tuyaDp(Integer dp, Integer type, String valueHex) {
     return zigbee.command(CLUSTER_TUYA, 0x00, payload)
 }
 
+// MCU version request, then data query (ask the GPO to send all its readings)
 private List tuyaQuery() {
-    return zigbee.command(CLUSTER_TUYA, 0x03)
+    List cmds = zigbee.command(CLUSTER_TUYA, 0x10, "0002")
+    cmds << "delay 500"
+    cmds += zigbee.command(CLUSTER_TUYA, 0x03)
+    return cmds
+}
+
+private void removeOldSettings() {
+    OLD_LED_SETTINGS.each { String n ->
+        if (settings.containsKey(n)) {
+            try { device.removeSetting(n) } catch (Exception ignored) { }
+        }
+    }
 }
 
 private void sendTimeSync() {
