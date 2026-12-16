@@ -11,6 +11,7 @@
  *  2026-12-06  v1.1  - Backlight colours for this outlet: on / off colour and brightness
  *                      as preferences, and setBacklightColour command (usable from rules)
  *                    - ledOn / ledOff attributes show what the GPO reports
+ *  2026-12-17  v1.2  - Brightness settings say they only apply when a colour is chosen
  */
 
 import groovy.transform.Field
@@ -42,9 +43,9 @@ metadata {
 
     preferences {
         input name: "ledOnColour", type: "enum", title: "Backlight colour when on", options: COLOUR_OPTIONS, defaultValue: "keep"
-        input name: "ledOnLevel", type: "number", title: "Backlight brightness when on (0-100)", range: "0..100", defaultValue: 100
+        input name: "ledOnLevel", type: "number", title: "Backlight brightness when on (0-100) - only used when a colour is chosen above", range: "0..100", defaultValue: 100
         input name: "ledOffColour", type: "enum", title: "Backlight colour when off", options: COLOUR_OPTIONS, defaultValue: "keep"
-        input name: "ledOffLevel", type: "number", title: "Backlight brightness when off (0-100)", range: "0..100", defaultValue: 10
+        input name: "ledOffLevel", type: "number", title: "Backlight brightness when off (0-100) - only used when a colour is chosen above", range: "0..100", defaultValue: 10
     }
 }
 

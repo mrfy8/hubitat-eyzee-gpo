@@ -27,6 +27,7 @@ The same Tuya module is also sold as the MakeGood MG-GPO02Z and the Sparkelec SG
   as preferences or with the `setBacklightColour` command (also on the parent for Left, Right or Both)
 - `ledOn` / `ledOff` on each outlet show the colours the GPO reports
 - Health check that only marks the GPO offline after unanswered pings, confirmed by a final ping
+- Backlight brightness only applies when a colour is chosen, not with "Leave as set on the device"
 - "Swap outlets" setting if Left and Right are the wrong way round
 
 ## Install
@@ -48,7 +49,7 @@ Install the child driver first: the parent creates its outlets with it.
   change once it is steady (no report for minutes at a constant load). Treat the last reading as current.
   Checked with a phone charger: 20.1 W at 0.127 A, 234.4 V.
 - **Energy:** DP 20 reports the Wh used since its last report, roughly every 10 minutes; the driver keeps
-  the running total in kWh. Checked: 4 Wh reported after about 12 minutes at 16-19 W.
+  the running total in kWh. Repeated reports, and replies to a data query, are not counted (v1.3). Checked: 4 Wh reported after about 12 minutes at 16-19 W.
 - **Settings read-back:** the GPO does not send its settings when asked (data query). Power-on behaviour,
   child lock, backlight and colours appear once they change or are set from Hubitat.
 
@@ -85,3 +86,5 @@ checked against this device's own reports.
 | EyZEE Zigbee 2 Gang GPO | 1.1 | 2026-12-06 | Backlight colours moved to the outlets; setBacklightColour; MCU version request before data query |
 | EyZEE Child GPO | 1.1 | 2026-12-06 | Backlight colour preferences and setBacklightColour command; ledOn / ledOff |
 | EyZEE Zigbee 2 Gang GPO | 1.2 | 2026-12-07 | Outlets found by number (-1 / -2) whatever their network ID prefix; Configure only creates missing outlets |
+| EyZEE Zigbee 2 Gang GPO | 1.3 | 2026-12-17 | Repeated energy reports not counted twice; malformed Tuya messages skipped; error logged when an outlet's child is missing |
+| EyZEE Child GPO | 1.2 | 2026-12-17 | Brightness settings say they only apply when a colour is chosen |

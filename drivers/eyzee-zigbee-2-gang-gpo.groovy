@@ -44,6 +44,10 @@
  *                      network ID, so children created under an older Zigbee address (or an
  *                      existing parent moved to a new GPO) still get their switch state
  *                    - Configure only creates an outlet child if none exists for that outlet
+ *  2026-12-17  v1.3  - Energy: a repeated DP 20 report, or one re-sent in answer to a data query,
+ *                      is no longer added to the total twice
+ *                    - Malformed or cut-off Tuya messages are skipped instead of throwing an error
+ *                    - setBacklightColour logs an error when the outlet's child is missing
  *
  *  After installing/updating: click Configure once.
  */
@@ -52,6 +56,13 @@ import groovy.transform.Field
 
 @Field static final Integer CONFIRM_SECS = 20       // wait for the confirming ping before offline
 @Field static final Integer CLUSTER_TUYA = 0xEF00
+
+// Energy repeat checks. Held in memory per device id, not in state: repeats can arrive
+// milliseconds apart, before the first one's state has been saved.
+@Field static final Long ENERGY_REPEAT_MS = 60000L  // same sequence number and value within this = repeat
+@Field static final Long ENERGY_QUERY_MS = 10000L   // a reply this soon after a data query is not new usage
+@Field static final Map LAST_ENERGY = new java.util.concurrent.ConcurrentHashMap()
+@Field static final Map LAST_QUERY = new java.util.concurrent.ConcurrentHashMap()
 
 @Field static final Map LED_PRESETS = [
     "red"   : [hue: 0,   sat: 1000],
@@ -220,7 +231,7 @@ void parse(String description) {
             case "01":      // response to data query
             case "02":      // data report
             case "06":      // status report
-                parseTuyaDps(data)
+                parseTuyaDps(cmd, data)
                 break
             case "24":      // time sync request
                 sendTimeSync()
@@ -251,25 +262,36 @@ void parse(String description) {
     logDebug "Unhandled message: cluster ${cluster} cmd ${cmd}"
 }
 
-private void parseTuyaDps(List<String> data) {
+private void parseTuyaDps(String cmd, List<String> data) {
     // data: seq(2) then one or more [dp(1) type(1) len(2) value(len)]
+    if (data.size() < 2) return
+    String seq = data[0] + data[1]
     Integer i = 2
     while (i + 4 <= data.size()) {
         Integer dp = hexToInt(data[i])
         Integer type = hexToInt(data[i + 1])
-        Integer len = hexToInt(data[i + 2]) * 256 + hexToInt(data[i + 3])
-        Integer end = Math.min(i + 4 + len, data.size())
-        List<String> value = data.subList(i + 4, end)
-        handleDp(dp, type, value)
-        i += 4 + len
+        Integer lenHi = hexToInt(data[i + 2])
+        Integer lenLo = hexToInt(data[i + 3])
+        if (dp == null || type == null || lenHi == null || lenLo == null) {
+            logDebug "Malformed Tuya message - rest ignored: ${data}"
+            return
+        }
+        Integer end = i + 4 + lenHi * 256 + lenLo
+        if (end > data.size()) {
+            logDebug "Tuya message cut off in DP ${dp} - rest ignored: ${data}"
+            return
+        }
+        handleDp(dp, type, data.subList(i + 4, end), cmd, seq)
+        i = end
     }
 }
 
-private void handleDp(Integer dp, Integer type, List<String> value) {
+private void handleDp(Integer dp, Integer type, List<String> value, String cmd, String seq) {
     Long v = (type == 0x00 || type == 0x03) ? null : bytesToLong(value)
     logDebug "DP ${dp} type ${type} = ${type == 0x00 ? value.join('') : v}"
-    if (v == null && !(type == 0x00 || type == 0x03)) {
-        logDebug "DP ${dp} has no value - ignored"
+    // Only DP 107 (backlight colours) is raw bytes; every other DP used here needs a number
+    if (dp == 107 ? value.any { hexToInt(it) == null } : v == null) {
+        logDebug "DP ${dp} has no usable value - ignored"
         return
     }
 
@@ -282,7 +304,7 @@ private void handleDp(Integer dp, Integer type, List<String> value) {
             sendIfChanged("backlight", v ? "on" : "off", "Backlight is ${v ? 'on' : 'off'}")
             break
         case 20:    // energy increment, Wh
-            if (v != null && v > 0) {
+            if (v > 0 && isNewEnergy(v, cmd, seq)) {
                 state.energyWh = ((state.energyWh ?: 0) as BigDecimal) + v
                 logDebug "Energy +${v} Wh (total ${state.energyWh} Wh)"
                 sendEnergy()
@@ -325,6 +347,27 @@ private void handleDp(Integer dp, Integer type, List<String> value) {
         default:
             logDebug "Unused DP ${dp} = ${type == 0x00 ? value.join('') : v}"
     }
+}
+
+// DP 20 is the Wh used since the last report, so counting one report twice inflates the total.
+// False for a reply to a data query, and for a repeat of the last report.
+private Boolean isNewEnergy(Long wh, String cmd, String seq) {
+    String id = device.id.toString()
+    Long t = now()
+
+    Long queried = LAST_QUERY[id] as Long
+    if (cmd != "02" && queried != null && t - queried < ENERGY_QUERY_MS) {
+        logDebug "Energy ${wh} Wh not counted - reply to a data query (command ${cmd}, seq ${seq})"
+        return false
+    }
+
+    Map last = LAST_ENERGY.put(id, [seq: seq, wh: wh, at: t]) as Map
+    if (last && last.seq == seq && last.wh == wh && t - (last.at as Long) < ENERGY_REPEAT_MS) {
+        logDebug "Energy ${wh} Wh not counted - repeated report (command ${cmd}, seq ${seq})"
+        return false
+    }
+    logDebug "Energy report: command ${cmd}, seq ${seq}"
+    return true
 }
 
 private void applyOutletState(Integer dp, String v) {
@@ -409,7 +452,11 @@ void setBacklightColour(String outlet, String when, String colour, level) {
     Map overrides = [:]
     sides.each { Integer side ->
         def cd = findChild(side)
-        Map led = cd?.storeBacklight(when, colour, level)
+        if (!cd) {
+            log.error "${device.displayName}: backlight colour not set - no child device for the ${side == 1 ? 'Left' : 'Right'} outlet (click Configure to create it)"
+            return      // next outlet
+        }
+        Map led = cd.storeBacklight(when, colour, level)
         if (led) overrides[side] = led
     }
     if (overrides) sendLed(overrides)
@@ -572,6 +619,7 @@ private List tuyaDp(Integer dp, Integer type, String valueHex) {
 
 // MCU version request, then data query (ask the GPO to send all its readings)
 private List tuyaQuery() {
+    LAST_QUERY[device.id.toString()] = now()
     List cmds = zigbee.command(CLUSTER_TUYA, 0x10, "0002")
     cmds << "delay 500"
     cmds += zigbee.command(CLUSTER_TUYA, 0x03)
@@ -794,7 +842,11 @@ private BigDecimal decSetting(String name, BigDecimal dflt) {
 private static Long bytesToLong(List<String> bytes) {
     if (!bytes) return null
     Long v = 0L
-    bytes.each { String b -> v = (v << 8) | Long.parseLong(b, 16) }
+    for (String b in bytes) {
+        Integer n = hexToInt(b)
+        if (n == null) return null
+        v = (v << 8) | n
+    }
     return v
 }
 
